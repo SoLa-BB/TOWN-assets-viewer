@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>TOWN Assets Viewer — Modern Japanese House</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0f172a;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    #viewer-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      outline: none;
+    }
+    .glass {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .safe-bottom {
+      padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
+    input[type="range"] {
+      accent-color: #38bdf8;
+    }
+    .preset-btn.active {
+      background: #0284c7;
+      color: #ffffff;
+      border-color: #38bdf8;
+    }
+  </style>
+</head>
+<body class="text-slate-100">
+  <canvas id="viewer-canvas"></canvas>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" class="fixed inset-0 z-40 flex flex-col items-center justify-center bg-slate-950/85 transition-opacity duration-300">
+    <div class="w-10 h-10 border-4 border-sky-400/30 border-t-sky-400 rounded-full animate-spin mb-3"></div>
+    <p id="loading-text" class="text-sm font-medium text-slate-200">3Dモデルを読み込み中...</p>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full glass text-xs font-medium text-sky-200 opacity-0 pointer-events-none transition-opacity duration-200"></div>
+
+  <!-- Top Bar -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-xl px-3.5 py-2 pointer-events-auto flex items-center gap-2.5 max-w-[70%] sm:max-w-md">
+      <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></div>
+      <div class="min-w-0">
+        <h1 class="text-xs sm:text-sm font-semibold tracking-tight truncate" id="model-title">Modern Japanese House</h1>
+        <p class="text-[11px] text-slate-400 truncate" id="model-stats">読み込み中...</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <label class="glass hover:bg-slate-800/90 active:scale-95 transition cursor-pointer rounded-xl px-3 py-2 text-xs font-medium flex items-center gap-1.5" title="ローカルのGLB/GLTFを開く">
+        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12"/></svg>
+        <span class="hidden sm:inline">GLBを開く</span>
+        <input id="file-input" type="file" accept=".glb,.gltf" class="hidden" />
+      </label>
+
+      <button id="toggle-panel-btn" type="button" class="glass hover:bg-slate-800/90 active:scale-95 transition rounded-xl px-3 py-2 text-xs font-medium flex items-center gap-1.5" aria-expanded="true">
+        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+        <span id="toggle-panel-label">操作</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Mobile / Interior D-Pad (shown when walk pad toggled) -->
+  <div id="walk-pad" class="fixed left-3 bottom-24 sm:bottom-6 z-20 hidden glass rounded-2xl p-2">
+    <div class="grid grid-cols-3 gap-1 w-28 h-28">
+      <div></div>
+      <button type="button" data-move="forward" class="move-btn rounded-lg bg-slate-800/80 active:bg-sky-600 flex items-center justify-center text-sm font-bold">▲</button>
+      <div></div>
+      <button type="button" data-move="left" class="move-btn rounded-lg bg-slate-800/80 active:bg-sky-600 flex items-center justify-center text-sm font-bold">◀</button>
+      <button type="button" data-move="down" class="move-btn rounded-lg bg-slate-800/60 active:bg-sky-600 flex items-center justify-center text-[10px]">↓</button>
+      <button type="button" data-move="right" class="move-btn rounded-lg bg-slate-800/80 active:bg-sky-600 flex items-center justify-center text-sm font-bold">▶</button>
+      <div></div>
+      <button type="button" data-move="backward" class="move-btn rounded-lg bg-slate-800/80 active:bg-sky-600 flex items-center justify-center text-sm font-bold">▼</button>
+      <button type="button" data-move="up" class="move-btn rounded-lg bg-slate-800/60 active:bg-sky-600 flex items-center justify-center text-[10px]">↑</button>
+    </div>
+  </div>
+
+  <!-- Control Panel (Responsive: Bottom Sheet on Mobile, Right Dock on Desktop) -->
+  <aside id="control-panel" class="fixed z-20 left-3 right-3 bottom-3 sm:left-auto sm:right-3 sm:top-16 sm:bottom-auto sm:w-72 glass rounded-2xl p-3.5 safe-bottom max-h-[55vh] sm:max-h-[calc(100vh-5rem)] overflow-y-auto transition-transform duration-200">
+    <!-- Camera Presets -->
+    <div class="mb-3">
+      <div class="flex items-center justify-between mb-1.5">
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">カメラ視点</span>
+        <button id="btn-reset" type="button" class="text-[11px] text-sky-400 hover:text-sky-300">リセット</button>
+      </div>
+      <div class="grid grid-cols-3 sm:grid-cols-2 gap-1.5">
+        <button type="button" data-preset="ext_front" class="preset-btn active text-xs py-1.5 px-2 rounded-lg border border-white/10 bg-slate-800/70 hover:bg-slate-700/80 transition">外観 正面</button>
+        <button type="button" data-preset="ext_back" class="preset-btn text-xs py-1.5 px-2 rounded-lg border border-white/10 bg-slate-800/70 hover:bg-slate-700/80 transition">外観 背面</button>
+        <button type="button" data-preset="in_ldk" class="preset-btn text-xs py-1.5 px-2 rounded-lg border border-white/10 bg-slate-800/70 hover:bg-slate-700/80 transition">1F LDK</button>
+        <button type="button" data-preset="in_washitsu" class="preset-btn text-xs py-1.5 px-2 rounded-lg border border-white/10 bg-slate-800/70 hover:bg-slate-700/80 transition">1F 和室</button>
+        <button type="button" data-preset="in_genkan" class="preset-btn text-xs py-1.5 px-2 rounded-lg border border-white/10 bg-slate-800/70 hover:bg-slate-700/80 transition">1F 玄関</button>
+        <button type="button" data-preset="in_2f" class="preset-btn text-xs py-1.5 px-2 rounded-lg border border-white/10 bg-slate-800/70 hover:bg-slate-700/80 transition">2F 室内</button>
+      </div>
+    </div>
+
+    <!-- Section Cut Slider -->
+    <div class="mb-3 pt-2.5 border-t border-white/10">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">水平断面カット</span>
+        <span id="cut-value" class="text-[11px] font-mono text-sky-300">OFF (全体)</span>
+      </div>
+      <input id="cut-slider" type="range" min="1.0" max="7.2" step="0.05" value="7.2" class="w-full h-2 rounded-lg cursor-pointer" />
+      <div class="grid grid-cols-3 gap-1.5 mt-1.5">
+        <button type="button" data-cut="7.2" class="cut-quick text-[11px] py-1 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-white/10">全体</button>
+        <button type="button" data-cut="5.45" class="cut-quick text-[11px] py-1 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-white/10">2F断面</button>
+        <button type="button" data-cut="2.80" class="cut-quick text-[11px] py-1 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-white/10">1F断面</button>
+      </div>
+    </div>
+
+    <!-- Lighting Presets -->
+    <div class="mb-3 pt-2.5 border-t border-white/10">
+      <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">時間帯 / ライティング</span>
+      <div class="grid grid-cols-3 gap-1.5">
+        <button type="button" data-light="day" class="light-btn preset-btn active text-xs py-1.5 rounded-lg border border-white/10 bg-slate-800/70">昼</button>
+        <button type="button" data-light="sunset" class="light-btn preset-btn text-xs py-1.5 rounded-lg border border-white/10 bg-slate-800/70">夕方</button>
+        <button type="button" data-light="night" class="light-btn preset-btn text-xs py-1.5 rounded-lg border border-white/10 bg-slate-800/70">夜</button>
+      </div>
+    </div>
+
+    <!-- Display Toggles -->
+    <div class="pt-2.5 border-t border-white/10 grid grid-cols-3 gap-1.5">
+      <button id="btn-autorotate" type="button" class="text-[11px] py-1.5 px-2 rounded-lg border border-white/10 bg-slate-800/70 hover:bg-slate-700 transition">自動回転</button>
+      <button id="btn-wireframe" type="button" class="text-[11px] py-1.5 px-2 rounded-lg border border-white/10 bg-slate-800/70 hover:bg-slate-700 transition">ワイヤー</button>
+      <button id="btn-walkpad" type="button" class="text-[11px] py-1.5 px-2 rounded-lg border border-white/10 bg-slate-800/70 hover:bg-slate-700 transition">移動パッド</button>
+    </div>
+
+    <p class="mt-2.5 text-[10px] text-slate-400 leading-relaxed">
+      PC: ドラッグ回転 / 右ドラッグ移動 / ホイール拡大・WASD移動<br />
+      スマホ: 1本指回転 / 2本指ピンチ拡大・移動
+    </p>
+  </aside>
+
+  <script>
+    (function () {
+      const DEFAULT_MODEL_URL = './models/modern_japanese_house.glb';
+
+      const canvas = document.getElementById('viewer-canvas');
+      const loadingOverlay = document.getElementById('loading-overlay');
+      const loadingText = document.getElementById('loading-text');
+      const modelTitle = document.getElementById('model-title');
+      const modelStats = document.getElementById('model-stats');
+      const toastEl = document.getElementById('toast');
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.style.opacity = '1';
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => { toastEl.style.opacity = '0'; }, 2400);
+      }
+
+      // Scene & Renderer
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xdbeafe);
+      scene.fog = new THREE.Fog(0xdbeafe, 24, 65);
+
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.localClippingEnabled = true;
+
+      // Camera & OrbitControls
+      const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.08, 120);
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.08;
+      controls.maxDistance = 30;
+      controls.minDistance = 0.35;
+      controls.maxPolarAngle = Math.PI * 0.92;
+      controls.screenSpacePanning = true;
+
+      // Horizontal Section Clipping Plane
+      const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 7.2);
+      let clippingActive = false;
+
+      // Lights
+      const hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0x8b7e74, 0.78);
+      scene.add(hemiLight);
+
+      const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.25);
+      sunLight.position.set(10, 14, 9);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.set(2048, 2048);
+      sunLight.shadow.camera.near = 1;
+      sunLight.shadow.camera.far = 38;
+      const d = 10;
+      sunLight.shadow.camera.left = -d;
+      sunLight.shadow.camera.right = d;
+      sunLight.shadow.camera.top = d;
+      sunLight.shadow.camera.bottom = -d;
+      sunLight.shadow.bias = -0.0005;
+      scene.add(sunLight);
+
+      const fillLight = new THREE.DirectionalLight(0xbae6fd, 0.35);
+      fillLight.position.set(-9, 6, -8);
+      scene.add(fillLight);
+
+      // Warm Interior Point Lights (active in sunset/night, subtle in day)
+      const interiorLights = [
+        new THREE.PointLight(0xffdfb0, 0.35, 9, 1.5),
+        new THREE.PointLight(0xffdfb0, 0.30, 8, 1.5),
+        new THREE.PointLight(0xffdfb0, 0.35, 9, 1.5),
+      ];
+      interiorLights[0].position.set(-0.2, 2.7, 0.0);   // 1F LDK
+      interiorLights[1].position.set(2.3, 2.6, 0.2);    // 1F Washitsu
+      interiorLights[2].position.set(0.6, 5.2, -0.5);   // 2F Rooms
+      interiorLights.forEach(l => scene.add(l));
+
+      // Ground Plane & Subtle Architectural Grid
+      const groundGeo = new THREE.CircleGeometry(28, 48);
+      const groundMat = new THREE.MeshStandardMaterial({ color: 0xe5e2dc, roughness: 0.95, metalness: 0.0 });
+      const ground = new THREE.Mesh(groundGeo, groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -0.005;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      const gridHelper = new THREE.GridHelper(24, 24, 0x94a3b8, 0xcbd5e1);
+      gridHelper.position.y = 0.001;
+      gridHelper.material.opacity = 0.35;
+      gridHelper.material.transparent = true;
+      scene.add(gridHelper);
+
+      // Camera Presets
+      const PRESETS = {
+        ext_front:   { pos: [9.2, 5.2, 10.2], target: [0.0, 2.8, 0.2] },
+        ext_back:    { pos: [-9.2, 5.6, -9.4], target: [0.0, 2.8, 0.0] },
+        in_ldk:      { pos: [-0.8, 1.65, 1.9], target: [0.8, 1.55, -0.8] },
+        in_washitsu: { pos: [2.35, 1.50, 1.85], target: [2.35, 1.55, -1.8] },
+        in_genkan:   { pos: [-2.45, 1.60, 2.15], target: [-2.75, 1.85, -1.2] },
+        in_2f:       { pos: [-0.8, 4.45, -1.2], target: [1.6, 4.30, 0.8] },
+      };
+
+      // Smooth Camera Transition
+      let camAnim = null;
+      function moveCameraTo(posArr, tgtArr, durationMs = 550) {
+        camAnim = {
+          startPos: camera.position.clone(),
+          endPos: new THREE.Vector3(...posArr),
+          startTgt: controls.target.clone(),
+          endTgt: new THREE.Vector3(...tgtArr),
+          startTime: performance.now(),
+          duration: durationMs,
+        };
+      }
+
+      // Apply initial camera immediately
+      camera.position.set(...PRESETS.ext_front.pos);
+      controls.target.set(...PRESETS.ext_front.target);
+      controls.update();
+
+      // Model Container
+      let currentModel = null;
+      let loadedMaterials = [];
+      let wireframeOn = false;
+
+      function applyMaterialStates() {
+        loadedMaterials.forEach(mat => {
+          mat.wireframe = wireframeOn;
+          mat.clippingPlanes = clippingActive ? [clipPlane] : [];
+          mat.clipShadows = clippingActive;
+          mat.needsUpdate = true;
+        });
+      }
+
+      function setModelRoot(root, displayName) {
+        if (currentModel) {
+          scene.remove(currentModel);
+        }
+        currentModel = root;
+        loadedMaterials = [];
+
+        let meshCount = 0;
+        let triCount = 0;
+        const matSet = new Set();
+
+        root.traverse(obj => {
+          if (obj.isMesh) {
+            meshCount++;
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            if (obj.geometry && obj.geometry.index) {
+              triCount += obj.geometry.index.count / 3;
+            } else if (obj.geometry && obj.geometry.attributes.position) {
+              triCount += obj.geometry.attributes.position.count / 3;
+            }
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            mats.forEach(m => {
+              if (!m) return;
+              matSet.add(m);
+              if (m.transparent) {
+                obj.castShadow = false;
+              }
+            });
+          }
+        });
+
+        loadedMaterials = Array.from(matSet);
+        applyMaterialStates();
+        scene.add(root);
+
+        modelTitle.textContent = displayName;
+        modelStats.textContent = `${meshCount} Mesh · ${Math.round(triCount).toLocaleString()} Tris · ${loadedMaterials.length} Mat`;
+        loadingOverlay.style.opacity = '0';
+        setTimeout(() => { loadingOverlay.style.display = 'none'; }, 300);
+      }
+
+      const loader = new THREE.GLTFLoader();
+
+      function loadModelFromUrl(url, name) {
+        loadingOverlay.style.display = 'flex';
+        loadingOverlay.style.opacity = '1';
+        loadingText.textContent = '3Dモデルを読み込み中...';
+        loader.load(
+          url,
+          gltf => {
+            setModelRoot(gltf.scene, name);
+          },
+          xhr => {
+            if (xhr.total) {
+              const pct = Math.round((xhr.loaded / xhr.total) * 100);
+              loadingText.textContent = `3Dモデルを読み込み中... ${pct}%`;
+            }
+          },
+          err => {
+            console.error(err);
+            loadingText.textContent = 'モデルの読み込みに失敗しました。右上の「GLBを開く」から読み込めます。';
+          }
+        );
+      }
+
+      // Load default model
+      loadModelFromUrl(DEFAULT_MODEL_URL, 'Modern Japanese House');
+
+      // Local GLB File Input & Drag-and-Drop
+      const fileInput = document.getElementById('file-input');
+      function handleLocalFile(file) {
+        if (!file) return;
+        const url = URL.createObjectURL(file);
+        loadModelFromUrl(url, file.name.replace(/\.(glb|gltf)$/i, ''));
+        showToast(`${file.name} を読み込みました`);
+      }
+      fileInput.addEventListener('change', e => handleLocalFile(e.target.files[0]));
+      window.addEventListener('dragover', e => e.preventDefault());
+      window.addEventListener('drop', e => {
+        e.preventDefault();
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f && /\.(glb|gltf)$/i.test(f.name)) handleLocalFile(f);
+      });
+
+      // UI: Presets
+      const presetBtns = document.querySelectorAll('.preset-btn[data-preset]');
+      presetBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.preset;
+          const p = PRESETS[key];
+          if (!p) return;
+          presetBtns.forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          moveCameraTo(p.pos, p.target);
+          if (key.startsWith('in_') && clippingActive) {
+            setCutHeight(7.2);
+          }
+        });
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        setCutHeight(7.2);
+        presetBtns.forEach(b => b.classList.toggle('active', b.dataset.preset === 'ext_front'));
+        moveCameraTo(PRESETS.ext_front.pos, PRESETS.ext_front.target);
+        showToast('視点をリセットしました');
+      });
+
+      // UI: Section Cut Slider
+      const cutSlider = document.getElementById('cut-slider');
+      const cutValue = document.getElementById('cut-value');
+      function setCutHeight(val) {
+        const num = parseFloat(val);
+        cutSlider.value = num;
+        if (num >= 7.15) {
+          clippingActive = false;
+          cutValue.textContent = 'OFF (全体)';
+        } else {
+          clippingActive = true;
+          clipPlane.constant = num;
+          cutValue.textContent = `Y ≤ ${num.toFixed(2)}m`;
+        }
+        applyMaterialStates();
+      }
+      cutSlider.addEventListener('input', e => setCutHeight(e.target.value));
+      document.querySelectorAll('.cut-quick').forEach(btn => {
+        btn.addEventListener('click', () => setCutHeight(btn.dataset.cut));
+      });
+
+      // UI: Lighting Modes
+      const LIGHT_THEMES = {
+        day: {
+          bg: 0xdbeafe, ground: 0xe5e2dc,
+          hemiSky: 0xf0f9ff, hemiGnd: 0x8b7e74, hemiInt: 0.78,
+          sunCol: 0xfffbeb, sunInt: 1.25, sunPos: [10, 14, 9],
+          fillInt: 0.35, interiorInt: 0.35, exposure: 1.05,
+        },
+        sunset: {
+          bg: 0xfdba74, ground: 0xc2b2a3,
+          hemiSky: 0xffedd5, hemiGnd: 0x57534e, hemiInt: 0.58,
+          sunCol: 0xfb923c, sunInt: 1.35, sunPos: [-12, 5.5, 10],
+          fillInt: 0.25, interiorInt: 0.95, exposure: 0.98,
+        },
+        night: {
+          bg: 0x0f172a, ground: 0x1e293b,
+          hemiSky: 0x334155, hemiGnd: 0x0f172a, hemiInt: 0.45,
+          sunCol: 0x93c5fd, sunInt: 0.42, sunPos: [8, 12, -9],
+          fillInt: 0.15, interiorInt: 1.85, exposure: 0.95,
+        },
+      };
+      const lightBtns = document.querySelectorAll('.light-btn');
+      lightBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const t = LIGHT_THEMES[btn.dataset.light];
+          if (!t) return;
+          lightBtns.forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          scene.background.setHex(t.bg);
+          scene.fog.color.setHex(t.bg);
+          groundMat.color.setHex(t.ground);
+          hemiLight.color.setHex(t.hemiSky);
+          hemiLight.groundColor.setHex(t.hemiGnd);
+          hemiLight.intensity = t.hemiInt;
+          sunLight.color.setHex(t.sunCol);
+          sunLight.intensity = t.sunInt;
+          sunLight.position.set(...t.sunPos);
+          fillLight.intensity = t.fillInt;
+          interiorLights.forEach(l => { l.intensity = t.interiorInt; });
+          renderer.toneMappingExposure = t.exposure;
+        });
+      });
+
+      // UI: Toggles
+      const btnAuto = document.getElementById('btn-autorotate');
+      btnAuto.addEventListener('click', () => {
+        controls.autoRotate = !controls.autoRotate;
+        controls.autoRotateSpeed = 1.4;
+        btnAuto.classList.toggle('active', controls.autoRotate);
+        btnAuto.classList.toggle('bg-sky-600', controls.autoRotate);
+      });
+
+      const btnWire = document.getElementById('btn-wireframe');
+      btnWire.addEventListener('click', () => {
+        wireframeOn = !wireframeOn;
+        applyMaterialStates();
+        btnWire.classList.toggle('active', wireframeOn);
+        btnWire.classList.toggle('bg-sky-600', wireframeOn);
+      });
+
+      const walkPad = document.getElementById('walk-pad');
+      const btnWalkPad = document.getElementById('btn-walkpad');
+      btnWalkPad.addEventListener('click', () => {
+        const shown = walkPad.classList.toggle('hidden');
+        btnWalkPad.classList.toggle('active', !shown);
+        btnWalkPad.classList.toggle('bg-sky-600', !shown);
+      });
+
+      // Collapsible Control Panel (collapsed by default on small phones? Keep open or easily toggled)
+      const panel = document.getElementById('control-panel');
+      const togglePanelBtn = document.getElementById('toggle-panel-btn');
+      let panelOpen = window.innerWidth >= 640;
+      function syncPanel() {
+        panel.style.display = panelOpen ? 'block' : 'none';
+        togglePanelBtn.setAttribute('aria-expanded', String(panelOpen));
+      }
+      syncPanel();
+      togglePanelBtn.addEventListener('click', () => {
+        panelOpen = !panelOpen;
+        syncPanel();
+      });
+
+      // Keyboard WASD + Mobile D-Pad Movement
+      const activeMoves = new Set();
+      const keyMap = {
+        KeyW: 'forward', ArrowUp: 'forward',
+        KeyS: 'backward', ArrowDown: 'backward',
+        KeyA: 'left', ArrowLeft: 'left',
+        KeyD: 'right', ArrowRight: 'right',
+        KeyE: 'up', KeyQ: 'down',
+      };
+      window.addEventListener('keydown', e => {
+        if (keyMap[e.code]) activeMoves.add(keyMap[e.code]);
+      });
+      window.addEventListener('keyup', e => {
+        if (keyMap[e.code]) activeMoves.delete(keyMap[e.code]);
+      });
+      document.querySelectorAll('.move-btn').forEach(btn => {
+        const dir = btn.dataset.move;
+        const start = e => { e.preventDefault(); activeMoves.add(dir); };
+        const end = e => { e.preventDefault(); activeMoves.delete(dir); };
+        btn.addEventListener('pointerdown', start);
+        btn.addEventListener('pointerup', end);
+        btn.addEventListener('pointerleave', end);
+        btn.addEventListener('pointercancel', end);
+      });
+
+      // Resize
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // Render Loop
+      const fwdVec = new THREE.Vector3();
+      const rightVec = new THREE.Vector3();
+      let lastTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+
+        if (camAnim) {
+          const t = Math.min(1, (now - camAnim.startTime) / camAnim.duration);
+          const ease = 1 - Math.pow(1 - t, 3);
+          camera.position.lerpVectors(camAnim.startPos, camAnim.endPos, ease);
+          controls.target.lerpVectors(camAnim.startTgt, camAnim.endTgt, ease);
+          if (t >= 1) camAnim = null;
+        }
+
+        if (activeMoves.size > 0) {
+          const speed = 3.2 * dt;
+          camera.getWorldDirection(fwdVec);
+          fwdVec.y = 0;
+          if (fwdVec.lengthSq() > 1e-6) fwdVec.normalize();
+          rightVec.crossVectors(fwdVec, camera.up).normalize();
+
+          const delta = new THREE.Vector3();
+          if (activeMoves.has('forward')) delta.addScaledVector(fwdVec, speed);
+          if (activeMoves.has('backward')) delta.addScaledVector(fwdVec, -speed);
+          if (activeMoves.has('right')) delta.addScaledVector(rightVec, speed);
+          if (activeMoves.has('left')) delta.addScaledVector(rightVec, -speed);
+          if (activeMoves.has('up')) delta.y += speed * 0.7;
+          if (activeMoves.has('down')) delta.y -= speed * 0.7;
+
+          camera.position.add(delta);
+          controls.target.add(delta);
+        }
+
+        controls.update();
+        renderer.render(scene, camera);
+      }
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
